@@ -255,7 +255,9 @@ func TestStartCNPeerSyncPushesOnce(t *testing.T) {
 			chain.EXPECT().CurrentBlock().Return(head).AnyTimes()
 			chain.EXPECT().SubscribeChainHeadEvent(gomock.Any()).Return(
 				event.NewSubscription(func(quit <-chan struct{}) error { <-quit; return nil })).AnyTimes()
-			s := &CN{blockchain: chain, chainConfig: tc.chainConfig}
+			pm := NewMockBackendProtocolManager(ctrl)
+			pm.EXPECT().SetOutsideCNMesh(gomock.Any()).AnyTimes()
+			s := &CN{blockchain: chain, chainConfig: tc.chainConfig, protocolManager: pm}
 			if tc.withValset {
 				mValset := valset_mock.NewMockValsetModule(ctrl)
 				mValset.EXPECT().GetCNPeers(uint64(11)).Return(cnTestAddrs(1), nil).AnyTimes()
@@ -268,6 +270,32 @@ func TestStartCNPeerSyncPushesOnce(t *testing.T) {
 
 			require.Len(t, srv.sink.calls, 1)
 			assert.Equal(t, tc.want, srv.sink.calls[0])
+		})
+	}
+}
+
+func TestCNMeshSink(t *testing.T) {
+	self := cnTestAddrs(1)[0]
+	cases := []struct {
+		name    string
+		addrs   []common.Address
+		outside bool
+	}{
+		{"filter disabled", nil, false},
+		{"in the allowlist", cnTestAddrs(1, 2), false},
+		{"not in the allowlist", cnTestAddrs(2, 3), true},
+		{"empty allowlist", []common.Address{}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			record := &recordCNPeerSink{}
+			outside := !tc.outside
+			sink := cnMeshSink{cnPeerSink: record, self: self, setOutside: func(o bool) { outside = o }}
+
+			sink.SetCNPeers(tc.addrs)
+
+			assert.Equal(t, tc.outside, outside)
+			assert.Equal(t, [][]common.Address{tc.addrs}, record.calls, "the allowlist is passed on unchanged")
 		})
 	}
 }
